@@ -4,7 +4,8 @@ Regra de negócio: com 1 unidade e 2 compras simultâneas, só uma consegue.
 A retirada é atômica no banco (UPDATE ... WHERE estoque >= qtd) e a
 transação junta estoque + pedido: se algo falhar, desfaz tudo.
 """
-import sqlite3, threading
+import os, sqlite3, threading
+from infra import aplicar_migracoes
 
 class EstoqueInsuficiente(Exception): pass
 
@@ -12,10 +13,7 @@ class Loja:
     def __init__(self, db=":memory:"):
         self.db=sqlite3.connect(db, check_same_thread=False)
         self.lock=threading.Lock()
-        self.db.executescript("""
-        CREATE TABLE IF NOT EXISTS produtos(id INTEGER PRIMARY KEY, nome TEXT, estoque INTEGER);
-        CREATE TABLE IF NOT EXISTS pedidos(id INTEGER PRIMARY KEY, produto_id INTEGER, quantidade INTEGER);
-        """)
+        aplicar_migracoes(self.db, os.path.join(os.path.dirname(__file__), "migrations"))
     def cadastrar(self, nome, estoque):
         cur=self.db.execute("INSERT INTO produtos(nome,estoque) VALUES(?,?)",(nome,estoque))
         self.db.commit(); return cur.lastrowid

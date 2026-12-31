@@ -1,6 +1,7 @@
 """Servidor HTTP JSON (biblioteca padrão) com logs estruturados e token."""
 import hmac, json, logging, os, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from infra import LimitadorTaxa, Metricas
 
 class JsonFormatter(logging.Formatter):
     def format(self, record):
@@ -24,6 +25,8 @@ def configurar_logs(nome):
 class HandlerBase(BaseHTTPRequestHandler):
     servico = None
     token = None
+    metricas = Metricas()
+    limitador = LimitadorTaxa()
     logger = configurar_logs("http")
 
     def log_message(self, *args):  # silencia log padrão; usamos o estruturado
@@ -52,12 +55,21 @@ class HandlerBase(BaseHTTPRequestHandler):
     def _executar(self, metodo):
         inicio = time.perf_counter()
         try:
+            if self.path != "/saude":
+                chave = self.headers.get("Authorization") or self.client_address[0]
+                permitido, retry = self.limitador.permitir(chave)
+                if not permitido:
+                    status = self._responder(429, {"erro": "muitas requisições",
+                                                   "retry_after_segundos": retry})
+                    self.metricas.registrar(self.path, status)
+                    return
             status = self.tratar(metodo)
         except (ValueError, KeyError, json.JSONDecodeError) as erro:
             status = self._responder(400, {"erro": str(erro)})
         except Exception:
             self.logger.exception("erro interno")
             status = self._responder(500, {"erro": "erro interno"})
+        self.metricas.registrar(self.path, status)
         self.logger.info("requisicao", extra={
             "metodo": metodo, "rota": self.path, "status": status,
             "duracao_ms": round((time.perf_counter() - inicio) * 1000, 2)})
@@ -79,6 +91,10 @@ class Handler(HandlerBase):
     def tratar(self, metodo):
         if metodo == "GET" and self.path == "/saude":
             return self._responder(200, {"status": "ok"})
+        if metodo == "GET" and self.path == "/metricas":
+            if not self._autorizado():
+                return self._responder(401, {"erro": "token inválido"})
+            return self._responder(200, self.metricas.snapshot())
         if metodo == "GET" and self.path.startswith("/produtos/"):
             produto_id = int(self.path.rsplit("/", 1)[1])
             try:
@@ -102,9 +118,13 @@ class Handler(HandlerBase):
             return self._responder(201, {"pedido_id": pedido})
         return self._responder(404, {"erro": "rota não encontrada"})
 
-def criar_servidor(porta=None, servico=None, token=None):
+def criar_servidor(porta=None, servico=None, token=None, limite_taxa=None):
     Handler.servico = servico or Loja(os.environ.get("DB_PATH", ":memory:"))
     Handler.token = token if token is not None else os.environ.get("API_TOKEN")
+    Handler.metricas = Metricas()
+    Handler.limitador = LimitadorTaxa(
+        limite=limite_taxa if limite_taxa is not None
+        else int(os.environ.get("RATE_LIMIT_POR_MINUTO", "60")))
     return servir(Handler, porta)
 
 if __name__ == "__main__":

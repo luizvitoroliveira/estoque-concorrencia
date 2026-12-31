@@ -16,3 +16,18 @@ docker compose up         # sobe e roda os testes com um comando
 
 ## Limitações conhecidas
 Lock em processo único; em produção com vários servidores, o controle fica só na transação do banco (a retirada atômica já está preparada para isso).
+
+## Arquitetura
+`estoque.py` (regra + transação SQLite) ← `servidor.py` (HTTP JSON, token nas escritas, logs estruturados). Leitura de estoque é pública; escrita exige `Authorization: Bearer <API_TOKEN>`.
+
+## Endpoints
+- `GET /saude` · `GET /produtos/{id}`
+- `POST /produtos` — `{"nome": "...", "estoque": 1}`
+- `POST /compras` — `{"produto_id": 1, "quantidade": 1}` → `409` se faltar estoque
+
+```bash
+API_TOKEN=segredo python3 servidor.py
+```
+
+## ADR-001 — Concorrência resolvida no banco, não na aplicação
+**Decisão:** a retirada é um único `UPDATE ... WHERE estoque >= quantidade` dentro da transação do pedido. **Consequência:** mesmo com vários processos, só quem enxerga estoque retira; o lock em memória é só proteção extra do processo único, não a garantia.

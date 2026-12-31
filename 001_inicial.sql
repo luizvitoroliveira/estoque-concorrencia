@@ -1,0 +1,2 @@
+CREATE TABLE produtos(id INTEGER PRIMARY KEY, nome TEXT, estoque INTEGER);
+CREATE TABLE pedidos(id INTEGER PRIMARY KEY, produto_id INTEGER, quantidade INTEGER);

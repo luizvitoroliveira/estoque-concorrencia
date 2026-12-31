@@ -1,4 +1,14 @@
 services:
   app:
     build: .
-    command: python3 -m unittest -v
+    # Porta publicada só no localhost do hospedeiro: nada exposto na rede
+    # sem reverse proxy/TLS na frente (ver ../DEPLOY.md).
+    ports:
+      - "127.0.0.1:8002:8000"
+    environment:
+      API_TOKEN: ${API_TOKEN:?defina API_TOKEN}
+    volumes:
+      - dados:/data
+    restart: unless-stopped
+volumes:
+  dados:

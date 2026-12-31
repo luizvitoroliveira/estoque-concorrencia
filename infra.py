@@ -38,6 +38,9 @@ class Metricas:
         with self._lock:
             self.total += 1
             self.por_status[str(status)] += 1
+            # Teto de rotas distintas: path inventado não infla a memória.
+            if rota not in self.por_rota and len(self.por_rota) >= 100:
+                rota = "outras"
             self.por_rota[rota] += 1
     def snapshot(self):
         with self._lock:
@@ -56,6 +59,10 @@ class LimitadorTaxa:
     def permitir(self, chave, agora=None):
         agora = time.monotonic() if agora is None else agora
         with self._lock:
+            if len(self._historico) > 1000:  # limpa chaves expiradas
+                for k in [k for k, f in self._historico.items()
+                          if not f or agora - f[-1] >= self.janela]:
+                    del self._historico[k]
             fila = self._historico[chave]
             while fila and agora - fila[0] >= self.janela:
                 fila.popleft()

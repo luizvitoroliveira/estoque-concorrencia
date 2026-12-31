@@ -1,5 +1,6 @@
 """Servidor HTTP JSON (biblioteca padrão) com logs estruturados e token."""
 import hmac, json, logging, os, time
+from urllib.parse import urlsplit
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from infra import LimitadorTaxa, Metricas
 
@@ -33,30 +34,47 @@ class HandlerBase(BaseHTTPRequestHandler):
         pass
 
     def _autorizado(self):
+        # Fail-closed: sem API_TOKEN, nenhuma rota protegida abre.
+        # (Antes: sem token = tudo liberado — revisão 2026-12-31.)
         if not self.token:
-            return True  # sem API_TOKEN configurado: modo local de estudo
+            return False
         enviado = self.headers.get("Authorization", "").removeprefix("Bearer ")
-        return hmac.compare_digest(enviado, self.token)
+        return hmac.compare_digest(enviado.encode(), self.token.encode())
 
     def _responder(self, status, dados):
         corpo = json.dumps(dados, ensure_ascii=False).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(corpo)))
         self.end_headers()
         self.wfile.write(corpo)
         return status
 
+    TAMANHO_MAX_CORPO = 65536  # 64 KiB: corpo maior é abuso, não uso
+
     def _corpo_json(self):
-        tamanho = int(self.headers.get("Content-Length", 0))
+        try:
+            tamanho = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            raise ValueError("Content-Length inválido")
+        if tamanho < 0 or tamanho > self.TAMANHO_MAX_CORPO:
+            raise ValueError("corpo grande demais")
         bruto = self.rfile.read(tamanho) if tamanho else b"{}"
-        return bruto, json.loads(bruto or b"{}")
+        dados = json.loads(bruto or b"{}")
+        if not isinstance(dados, dict):
+            raise ValueError("corpo deve ser um objeto JSON")
+        return bruto, dados
 
     def _executar(self, metodo):
+        self.path = urlsplit(self.path).path  # query não muda a rota
         inicio = time.perf_counter()
         try:
             if self.path != "/saude":
-                chave = self.headers.get("Authorization") or self.client_address[0]
+                # Chave é o IP: usar o header Authorization deixava
+                # rotacionar o header e furar o limite (revisão 2026-12-31).
+                chave = self.client_address[0]
                 permitido, retry = self.limitador.permitir(chave)
                 if not permitido:
                     status = self._responder(429, {"erro": "muitas requisições",
@@ -79,8 +97,11 @@ class HandlerBase(BaseHTTPRequestHandler):
 
 def servir(handler, porta=None):
     porta = porta if porta is not None else int(os.environ.get("PORT", "8000"))
-    servidor = HTTPServer(("127.0.0.1", porta), handler)
-    handler.logger.info(f"ouvindo em http://127.0.0.1:{porta}")
+    # HOST padrão só local; em container o compose define HOST=0.0.0.0
+    # e publica a porta só em 127.0.0.1 do hospedeiro.
+    host = os.environ.get("HOST", "127.0.0.1")
+    servidor = HTTPServer((host, porta), handler)
+    handler.logger.info(f"ouvindo em http://{host}:{porta}")
     return servidor
 
 from estoque import Loja, EstoqueInsuficiente
@@ -106,13 +127,13 @@ class Handler(HandlerBase):
             return self._responder(401, {"erro": "token inválido"})
         if metodo == "POST" and self.path == "/produtos":
             _, dados = self._corpo_json()
-            pid = self.servico.cadastrar(dados["nome"], int(dados["estoque"]))
+            pid = self.servico.cadastrar(dados["nome"], dados["estoque"])
             return self._responder(201, {"produto_id": pid})
         if metodo == "POST" and self.path == "/compras":
             _, dados = self._corpo_json()
             try:
-                pedido = self.servico.comprar(int(dados["produto_id"]),
-                                              int(dados.get("quantidade", 1)))
+                pedido = self.servico.comprar(dados["produto_id"],
+                                              dados.get("quantidade", 1))
             except EstoqueInsuficiente:
                 return self._responder(409, {"erro": "estoque insuficiente"})
             return self._responder(201, {"pedido_id": pedido})

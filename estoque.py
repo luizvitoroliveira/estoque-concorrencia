@@ -15,9 +15,19 @@ class Loja:
         self.lock=threading.Lock()
         aplicar_migracoes(self.db, os.path.join(os.path.dirname(__file__), "migrations"))
     def cadastrar(self, nome, estoque):
+        if not isinstance(nome, str) or not nome.strip():
+            raise ValueError("nome obrigatório")
+        if isinstance(estoque, bool) or not isinstance(estoque, int) or estoque < 0:
+            raise ValueError("estoque deve ser inteiro >= 0")
         cur=self.db.execute("INSERT INTO produtos(nome,estoque) VALUES(?,?)",(nome,estoque))
         self.db.commit(); return cur.lastrowid
     def comprar(self, produto_id, quantidade=1):
+        # Quantidade negativa "comprava" e aumentava o estoque
+        # (UPDATE estoque=estoque-(-5)) — revisão 2026-12-31.
+        if isinstance(quantidade, bool) or not isinstance(quantidade, int) or quantidade <= 0:
+            raise ValueError("quantidade deve ser inteiro > 0")
+        if isinstance(produto_id, bool) or not isinstance(produto_id, int) or produto_id <= 0:
+            raise ValueError("produto_id inválido")
         with self.lock:
             try:
                 cur=self.db.execute(

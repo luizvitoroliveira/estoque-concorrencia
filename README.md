@@ -37,7 +37,7 @@ API_TOKEN=segredo python3 servidor.py
   inicialização, registradas em `schema_migrations`, nunca reaplicadas.
 - `GET /metricas` (com token): total de requisições, contadores por status
   e por rota, em memória.
-- Rate limit por token/IP (janela deslizante, `RATE_LIMIT_POR_MINUTO`,
+- Rate limit por IP (janela deslizante, `RATE_LIMIT_POR_MINUTO`,
   padrão 60/min): excesso recebe `429` com `retry_after_segundos`.
   `/saude` fica fora do limite para health check não ser bloqueado.
 
